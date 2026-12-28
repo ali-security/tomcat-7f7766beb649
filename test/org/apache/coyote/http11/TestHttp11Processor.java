@@ -1843,8 +1843,110 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
         client.connect();
         client.processRequest();
-        Assert.assertTrue(client.isResponse200());
-        Assert.assertTrue(client.getResponseBody().contains("test - data"));
+        Assert.assertTrue(client.isResponse400());
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentChunked() throws Exception {
+        doTestRestrictedUserAgentChunked("OldAgent/1.0", true);
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentChunkedOtherAgent() throws Exception {
+        doTestRestrictedUserAgentChunked("NewAgent/1.0", false);
+    }
+
+
+    private void doTestRestrictedUserAgentChunked(String userAgent, boolean restricted) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("restrictedUserAgents", ".*OldAgent.*"));
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "echo", new EchoBodyServlet());
+        ctx.addServletMappingDecoded("/echo", "echo");
+
+        tomcat.start();
+
+        // @formatter:off
+        String request =
+                "POST /echo HTTP/1.1" + SimpleHttpClient.CRLF +
+                "Host: localhost:" + getPort() + SimpleHttpClient.CRLF +
+                "User-Agent: " + userAgent + SimpleHttpClient.CRLF +
+                "Transfer-Encoding: chunked" + SimpleHttpClient.CRLF +
+                "Connection: close" + SimpleHttpClient.CRLF +
+                SimpleHttpClient.CRLF +
+                "5" + SimpleHttpClient.CRLF +
+                "hello" + SimpleHttpClient.CRLF +
+                "0" + SimpleHttpClient.CRLF +
+                SimpleHttpClient.CRLF;
+        // @formatter:on
+
+        Client client = new Client(tomcat.getConnector().getLocalPort());
+        client.setRequest(new String[] { request });
+
+        client.connect();
+        client.processRequest();
+
+        Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        List<String> headers = client.getResponseHeaders();
+        Assert.assertTrue(headers.toString(), headers.contains("Connection: close"));
+        if (restricted) {
+            // No HTTP/1.1 response features for a restricted user agent
+            Assert.assertFalse(headers.toString(), headers.contains("Transfer-Encoding: chunked"));
+            Assert.assertEquals("hello", client.getResponseBody());
+        } else {
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("hello"));
+        }
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentNoHostHttp11() throws Exception {
+        doTestRestrictedUserAgentNoHost("HTTP/1.1", true);
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentNoHostHttp10() throws Exception {
+        doTestRestrictedUserAgentNoHost("HTTP/1.0", false);
+    }
+
+
+    private void doTestRestrictedUserAgentNoHost(String protocol, boolean expect400) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("restrictedUserAgents", ".*OldAgent.*"));
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "TesterServlet", new TesterServlet());
+        ctx.addServletMappingDecoded("/foo", "TesterServlet");
+
+        tomcat.start();
+
+        // @formatter:off
+        String request =
+                "GET /foo " + protocol + SimpleHttpClient.CRLF +
+                "User-Agent: OldAgent/1.0" + SimpleHttpClient.CRLF +
+                "Connection: close" + SimpleHttpClient.CRLF +
+                SimpleHttpClient.CRLF;
+        // @formatter:on
+
+        Client client = new Client(tomcat.getConnector().getLocalPort());
+        client.setRequest(new String[] { request });
+
+        client.connect();
+        client.processRequest();
+
+        if (expect400) {
+            Assert.assertTrue(client.getResponseLine(), client.isResponse400());
+        } else {
+            Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        }
     }
 
 
